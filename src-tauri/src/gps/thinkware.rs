@@ -80,14 +80,14 @@ pub fn has_gps_track(path: &Path) -> bool {
         .iter()
         .take(DETECT_SAMPLES)
         .any(|&(offset, size)| {
-            read_sample(&mut file, offset, size).is_ok_and(|s| rmc_sentence(&s).is_some())
+            read_sample(&mut file, offset, size).is_ok_and(|s| nmea_sentence(&s, b"RMC,").is_some())
         })
 }
 
-/// The RMC sentence from its talker id up to the checksum, if the checksum
-/// is right.
-fn rmc_sentence(sample: &[u8]) -> Option<&str> {
-    let start = sample.windows(4).position(|w| w == b"RMC,")?.checked_sub(2)?;
+/// The sentence of this kind (`RMC,`…) from its talker id up to the checksum,
+/// if the checksum is right.
+pub(super) fn nmea_sentence<'a>(sample: &'a [u8], kind: &[u8; 4]) -> Option<&'a str> {
+    let start = sample.windows(4).position(|w| w == kind)?.checked_sub(2)?;
     let rest = &sample[start..];
     let star = rest.iter().position(|&b| b == b'*')?;
     let expected = std::str::from_utf8(rest.get(star + 1..star + 3)?).ok()?;
@@ -98,8 +98,8 @@ fn rmc_sentence(sample: &[u8]) -> Option<&str> {
     std::str::from_utf8(&rest[..star]).ok()
 }
 
-fn parse_rmc(sample: &[u8], t_offset_s: f64) -> Option<GpsPoint> {
-    let fields: Vec<&str> = rmc_sentence(sample)?.split(',').collect();
+pub(super) fn parse_rmc(sample: &[u8], t_offset_s: f64) -> Option<GpsPoint> {
+    let fields: Vec<&str> = nmea_sentence(sample, b"RMC,")?.split(',').collect();
     if *fields.get(2)? != "A" {
         return None; // no satellite fix
     }

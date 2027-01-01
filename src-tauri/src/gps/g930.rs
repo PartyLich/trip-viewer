@@ -3,12 +3,13 @@
 //! Unlike other Wolf Box cameras, the G930 has two `meta` tracks: one with a
 //! single JPEG thumbnail, and one with a 120-byte little-endian record about
 //! every second. Worked out from 276 clips, by comparing them with the
-//! `.NMEA` files the camera writes beside them:
+//! `.NMEA` files the camera writes beside them. Those have finer values, so they
+//! are used when present (see [`super::g930_nmea`]).
 //!
 //! ```text
 //! 0x10  i16  altitude, metres
 //! 0x14  u16  speed, km/h
-//! 0x19  u8   hour, minute, second, one byte each
+//! 0x19  u8   UTC hour, minute, second, one byte each
 //! 0x1c  u8   heading / 2, degrees
 //! 0x1d  u8   1 with a satellite fix
 //! 0x68  f64  latitude,  signed `ddmm.mmmm`
@@ -19,6 +20,7 @@
 //! - Time points by the sample's place in the video. The record's own clock
 //!   can jump by hours at the first fix.
 
+use super::g930_nmea;
 use super::mp4_samples::{read_moov, read_sample, timed_tracks};
 use crate::error::AppError;
 use crate::model::GpsPoint;
@@ -53,9 +55,13 @@ fn extract_with_policy(path: &Path, complete: bool) -> Result<Vec<GpsPoint>, App
         .unwrap_or_default();
 
     let mut fixes = Vec::with_capacity(records.len());
+    let mut clocks = Vec::with_capacity(records.len());
     for sample in records {
         match read_sample(&mut file, sample.offset, sample.size) {
-            Ok(record) => fixes.push(parse_record(&record, sample.time_s)),
+            Ok(record) => {
+                fixes.push(parse_record(&record, sample.time_s));
+                clocks.push([record[0x19], record[0x1a], record[0x1b]]);
+            }
             Err(e) if complete => return Err(e.into()),
             Err(_) => break,
         }
@@ -65,6 +71,12 @@ fn extract_with_policy(path: &Path, complete: bool) -> Result<Vec<GpsPoint>, App
         if let (Some(point), Some(next)) = (&mut before[i - 1], &after[0]) {
             point.speed_mps = next.speed_mps;
             point.heading_deg = next.heading_deg;
+        }
+    }
+    let rows = g930_nmea::rows_for_clip(path);
+    for (fix, clock) in fixes.iter_mut().zip(clocks) {
+        if let Some(point) = fix {
+            g930_nmea::refine(point, clock, &rows);
         }
     }
     Ok(fixes.into_iter().flatten().collect())
