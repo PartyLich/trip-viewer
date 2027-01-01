@@ -3,6 +3,7 @@
 
 pub(crate) mod cache;
 pub mod g930;
+mod g930_nmea;
 pub mod mai70;
 pub(crate) mod mai70_log;
 pub mod miltona;
@@ -70,7 +71,11 @@ impl Decoded {
 /// Read one clip completely, or fail. Goes through the cache.
 fn decode_complete(request: &GpsRequest) -> Result<Decoded, AppError> {
     let (path, kind) = (Path::new(&request.path), request.camera_kind);
-    let key = cache::key(path, kind);
+    // The cache wouldn't notice changes to a file beside the clip.
+    let key = match g930_nmea::file_beside(path) {
+        Some(_) => None,
+        None => cache::key(path, kind),
+    };
     let decoded = match key.as_ref().and_then(cache::get) {
         Some(decoded) => decoded,
         None => {
